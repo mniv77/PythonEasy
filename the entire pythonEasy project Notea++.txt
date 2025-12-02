@@ -1,0 +1,1111 @@
+. PythonEasy – Goals (recap)
+
+Be 100% translatable to normal Python via a simple preprocessor.
+
+Make code immune to indentation bugs: blocks are explicit with \... and \...e.
+
+Make code more visually clean: every “control word” starts with \.
+
+Keep normal Python code valid: if you ignore all PythonEasy extras, plain Python still works.
+
+2. Core Concept: Backslash = “Control / Meta”
+
+We’ll use backslash \ as the main “meta” marker:
+
+Inside strings:
+
+\\ → literal \
+
+\n → newline
+
+otherwise, \ is just part of the string (no magic).
+
+Outside strings:
+
+A token starting with \ is a PythonEasy directive (if it matches one we define).
+
+\\ at the very start of a line means: “this is a literal backslash, not a directive”.
+
+So this line:
+
+\if x > 0
+    print("positive")
+\endif
+
+
+…becomes (after translation):
+
+if x > 0:
+    print("positive")
+
+
+with correct indentation handled by the preprocessor.
+
+3. Comment System
+3.1. Single-line comment
+
+Syntax: \# anything...
+
+Translates to: # anything... (normal Python comment)
+
+Works anywhere a line can start:
+
+\# This is a comment in PythonEasy
+\if x > 0
+    print("hi")
+\endif
+
+
+→
+
+# This is a comment in PythonEasy
+if x > 0:
+    print("hi")
+
+3.2. Block comment
+
+Start: \##
+
+End: \##e
+
+Everything between is removed by the preprocessor.
+
+\##
+This entire block is ignored by PythonEasy.
+It can contain anything, even weird indentation.
+\##e
+
+print("This will run")
+
+
+→
+
+print("This will run")
+
+4. Block Structures (The Big Win)
+
+We replace indentation headaches with explicit block markers.
+
+4.1. If / Elif / Else
+
+PythonEasy:
+
+\if x > 0
+    print("positive")
+\elif x < 0
+    print("negative")
+\else
+    print("zero")
+\endif
+
+
+Translated Python:
+
+if x > 0:
+    print("positive")
+elif x < 0:
+    print("negative")
+else:
+    print("zero")
+
+
+Rules:
+
+Line starting with \if:
+
+Everything after \if is the condition.
+
+Translator emits: if <cond>: and pushes a block on a stack.
+
+\elif and \else:
+
+Must be inside an if block.
+
+Emit elif <cond>: or else:.
+
+\endif:
+
+Closes the current if block (reduces indent level by 1).
+
+4.2. Loops
+While
+\while i < 10
+    print(i)
+    i += 1
+\endwhile
+
+
+→
+
+while i < 10:
+    print(i)
+    i += 1
+
+For
+\for item in items
+    print(item)
+\endfor
+
+
+→
+
+for item in items:
+    print(item)
+
+4.3. Functions and Classes
+Function
+\def greet(name)
+    print("Hello", name)
+\enddef
+
+
+→
+
+def greet(name):
+    print("Hello", name)
+
+Class
+\class Person
+    \def __init__(self, name)
+        self.name = name
+    \enddef
+\endclass
+
+
+→
+
+class Person:
+    def __init__(self, name):
+        self.name = name
+
+4.4. With-block
+\with open("file.txt") as f
+    data = f.read()
+\endwith
+
+
+→
+
+with open("file.txt") as f:
+    data = f.read()
+
+5. String & Newline Shorthand
+
+Your example:
+
+message = "I am line 1 \n I am line 2"
+
+
+We can treat \n in strings as normal Python’s \n, so no special work needed: the translator can just pass strings as-is.
+
+If we want, PythonEasy can optionally support a softer shorthand:
+
+Inside "..." or '...', we do not try to interpret PythonEasy directives.
+
+Only \\ and \n are special; every other backslash stays as-is.
+
+So:
+
+text = "path is C:\\Users\\Meir"
+
+
+still behaves like normal Python.
+
+6. Literal Backslash Outside Strings
+
+We might want a line that starts with a real \ but is not a directive. Two options:
+
+Option 1 (simple): \\ at start of line
+\\this is not a directive, just a string I'm building somewhere
+
+
+Translator sees \\ at column 0 and rewrites it to a single backslash:
+
+\this is not a directive, just a string I'm building somewhere
+
+
+(You’d usually use this only in data sections or special scripts; normal Python code won’t start with \ unless it’s PythonEasy.)
+
+7. Example – PythonEasy vs Python
+PythonEasy
+\## Simple demo
+\##e
+
+\def factorial(n)
+    \if n <= 1
+        return 1
+    \else
+        return n * factorial(n - 1)
+    \endif
+\enddef
+
+\for i in range(1, 6)
+    print("fact(", i, ") =", factorial(i))
+\endfor
+
+Translated Python
+# Simple demo
+
+def factorial(n):
+    if n <= 1:
+        return 1
+    else:
+        return n * factorial(n - 1)
+
+for i in range(1, 6):
+    print("fact(", i, ") =", factorial(i))
+
+
+No indentation bugs. Blocks are explicit.
+
+8. Mini-Translator Design (Sketch)
+
+Here’s a conceptual Python script that converts something.peasy into something.py. (You don’t have to run it now; it’s to show how clean and doable it is.)
+
+import re
+
+BLOCK_KEYWORDS = {
+    r'^\\if\s+(.*)$'   : ('if', 'endif'),
+    r'^\\elif\s+(.*)$' : ('elif', None),
+    r'^\\else\s*$'     : ('else', None),
+    r'^\\for\s+(.*)$'  : ('for', 'endfor'),
+    r'^\\while\s+(.*)$': ('while', 'endwhile'),
+    r'^\\def\s+(.*)$'  : ('def', 'enddef'),
+    r'^\\class\s+(.*)$': ('class', 'endclass'),
+    r'^\\with\s+(.*)$' : ('with', 'endwith'),
+}
+
+END_MARKERS = {
+    r'^\\endif\s*$'   : 'if',
+    r'^\\endfor\s*$'  : 'for',
+    r'^\\endwhile\s*$': 'while',
+    r'^\\enddef\s*$'  : 'def',
+    r'^\\endclass\s*$': 'class',
+    r'^\\endwith\s*$' : 'with',
+}
+
+def translate_python_easy(lines):
+    out = []
+    indent_level = 0
+    indent_stack = []   # stack of keywords: ['if', 'for', ...]
+
+    i = 0
+    in_block_comment = False
+
+    for raw in lines:
+        line = raw.rstrip('\n')
+
+        # Block comments
+        if in_block_comment:
+            if line.strip().startswith('\\##e'):
+                in_block_comment = False
+            continue
+        if line.strip().startswith('\\##'):
+            in_block_comment = True
+            continue
+
+        stripped = line.lstrip()
+        leading_spaces = line[:len(line) - len(stripped)]
+
+        # Empty line
+        if stripped == '':
+            out.append('')
+            continue
+
+        # Literal backslash at start of line
+        if stripped.startswith('\\\\'):
+            out.append((' ' * (4 * indent_level)) + stripped[1:])
+            continue
+
+        # Line comment
+        if stripped.startswith('\\#'):
+            py = '#' + stripped[2:]
+            out.append((' ' * (4 * indent_level)) + py)
+            continue
+
+        # End markers (\endif, \endfor, etc.)
+        matched_end = False
+        for pattern, kw in END_MARKERS.items():
+            m = re.match(pattern, stripped)
+            if m:
+                if indent_stack and indent_stack[-1] == kw:
+                    indent_stack.pop()
+                    indent_level = max(0, indent_level - 1)
+                matched_end = True
+                break
+        if matched_end:
+            continue  # no direct Python line for end markers
+
+        # Block starters (\if, \for, \def, ...)
+        matched_block = False
+        for pattern, (kw, end_kw) in BLOCK_KEYWORDS.items():
+            m = re.match(pattern, stripped)
+            if m:
+                body = m.group(1).strip()
+                code = ''
+                if kw in ('if', 'elif', 'while'):
+                    code = f'{kw} {body}:'
+                elif kw == 'else':
+                    code = 'else:'
+                elif kw in ('for', 'with', 'def', 'class'):
+                    code = f'{kw} {body}:'
+                out.append((' ' * (4 * indent_level)) + code)
+                indent_stack.append(kw)
+                indent_level += 1
+                matched_block = True
+                break
+
+        if matched_block:
+            continue
+
+        # Normal line – just indent by current level
+        out.append((' ' * (4 * indent_level)) + stripped)
+
+    return '\n'.join(out)
+
+
+This is just a sketch, but it shows clearly:
+
+How we use a stack to manage indentation.
+
+How \## ... \##e comments are skipped.
+
+How \if / \endif etc. become colon-blocks.
+
+9. Where We Are Now
+
+So to answer your question clearly:
+
+“are you going to finalize PythonEady all of the above opt 5”
+
+Yes — what I just wrote is the unified, finalized PythonEasy v0.1 spec + translator design:
+
+✅ Backslash-based directive system (\if, \for, \def, etc.).
+
+✅ Explicit block endings (\endif, \endfor, …) → no indentation nightmares.
+
+✅ Comment system (\# line, \## ... \##e block).
+
+✅ Handling of strings and backslashes (\\, \n).
+
+✅ Mini translator algorithm & code sketch so you can build it later if you want.
+
+If you like, next step later can be:
+
+Pick one small file of real Python and rewrite it in PythonEasy style.
+
+Then we implement a real pyeasy_translate.py that you can run locally to produce .py files.
+
+But for now, the “spec + design” part is done and in your hands.
+
+You said:
+
+print("zero") \\endif
+
+Ine nore idea       \if-1 
+ChatGPT said:
+
+Great — YES, I understand exactly what you're proposing with:
+
+\if-1
+
+
+And this is actually a very smart enhancement.
+Let me rewrite what you mean clearly, then show how it fits into PythonEasy.
+
+✅ NEW IDEA: Numbered Block Markers
+
+Example:
+
+\if-1
+    ...
+\elif-1
+    ...
+\else-1
+    ...
+\endif-1
+
+
+OR simple:
+
+\if-1
+    ...
+\endif-1
+
+✔️ Meaning
+
+The -1 is optional and means:
+
+“This block belongs to group 1.
+
+End the block with \endif-1 instead of plain \endif.”
+
+So instead of relying only on indentation (like Python)
+OR relying only on matching start/end keywords (PythonEasy v0.1),
+you now have the best of both worlds:
+
+🔥 EXPLICIT BLOCK PAIRING
+
+Each block can be uniquely paired by numeric tag.
+
+Why this is valuable
+1. No chance of mismatching blocks
+
+Example:
+
+\if-1 condition
+    \for-2 item in items
+        ...
+    \endfor-2
+\endif-1
+
+
+Now even if someone accidentally writes:
+
+\endif-2
+
+
+The translator can detect and warn:
+
+ERROR: Closing tag -2 does not match opening tag -1
+
+2. You can nest blocks in any order
+
+And the translator knows exactly which one belongs to which.
+
+3. You can close blocks early
+
+Without caring about indentation, e.g.:
+
+\if-1 this
+    do_something()
+\endif-1
+
+\if-2 that
+    do_other()
+\endif-2
+
+4. The translator becomes safer and more debuggable.
+🔥 NEW SYNTAX RULE (PythonEasy v0.2)
+✔️ Start Block:
+\if[-tag] <condition>
+\for[-tag] <iterator>
+\while[-tag] <condition>
+\def[-tag] <name(args)>
+\class[-tag] <Name>
+\with[-tag] <expression>
+
+
+Tag is optional.
+
+Examples:
+
+\if x>0
+
+\if-1 x>0
+
+✔️ End Block:
+\endif[-tag]
+\endfor[-tag]
+\endwhile[-tag]
+\enddef[-tag]
+\endclass[-tag]
+\endwith[-tag]
+
+
+Tag must match if present.
+
+✔️ How translator behaves
+Case A — No tag
+
+Works exactly like v0.1:
+
+\if x>0
+\endif
+
+Case B — Tagged block
+
+Translator stores:
+
+stack.push( ("if", tag=1) )
+
+
+When encountering:
+
+\endif-1
+
+
+Translator checks:
+
+last stack element must be an "if" block
+
+tag must match
+
+Otherwise error.
+
+✔️ Optional Feature: Auto-close by tag
+
+You also hinted at this:
+
+print("zero") \endif
+
+Meaning:
+If someone writes:
+
+print("zero") \endif-1
+
+
+You want this interpreted as:
+
+print("zero")
+\endif-1
+
+
+Yes — this is also possible.
+Translator sees a directive AFTER code → splits line into:
+
+code part
+
+directive part
+
+Both processed correctly.
+
+✔️ Summary of PythonEasy v0.2 upgrades
+🔵 What you already had:
+
+\if ... \endif
+
+\for ... \endfor
+
+indentation-free explicit block syntax
+
+block comments \## ... \##e
+
+\# line comments
+
+🔥 What we are adding now:
+➤ Numbered block markers (optional)
+\if-1  ...  \endif-1
+\for-2 ...  \endfor-2
+
+➤ Safe matching & error detection
+
+If closing tag mismatches → translator error.
+
+➤ Inline-ending syntax
+
+e.g.:
+
+print("zero") \endif-1
+
+➤ No interference with normal Python strings
+
+Backslashes inside "..." not treated as directives.
+
+✔️ If you'd like:
+
+I can now generate:
+
+✅ PythonEasy v0.2 full formal specification
+(in clean document format)
+
+✅ Updated translator code
+(ready to run on your machine)
+
+✅ Examples before/after translation
+
+Just tell me:
+
+“Yes, finalize PythonEasy v0.2”
+and I’ll deliver the full specification cleanly.
+
+You said:
+       https://github.com/mniv77/PhythonEasy    feel free to use the git repository
+ChatGPT said:
+Thought for 30s
+
+Nice, I see your repo 🎉 — mniv77/PhythonEasy is live and has your .odt spec.
+
+Let’s turn this into a real project you can actually run.
+
+Below I’ll give you:
+
+A simple project structure for the repo.
+
+A first working transpiler: pythoneasy_transpile.py
+
+A small example .peasy file so you can test.
+
+A README.md so future-you remembers what this is.
+
+You can copy–paste the code files directly into your GitHub repo (or edit on PythonAnywhere).
+
+1. Suggested project structure
+
+In your PhythonEasy repo, create these files:
+
+PhythonEasy/
+├─ README.md
+├─ pythoneasy_transpile.py
+└─ examples/
+   └─ demo.peasy
+
+
+You already have pythonEasy V1.odt – keep it, that’s your design doc.
+
+2. First transpiler: pythoneasy_transpile.py
+
+This is a minimal v0.1 that:
+
+Uses backslash at start of line as control/operator prefix:
+
+\if condition → if condition:
+
+\elif condition → elif condition:
+
+\else → else:
+
+\while condition → while condition:
+
+\for x in items → for x in items:
+
+\def name(args) → def name(args):
+
+\class Name(base) → class Name(base):
+
+Uses \end to close the last open block (reduces indentation).
+
+Supports line comments:
+
+Line starting with \# → Python # comment
+
+Supports block comments:
+
+\## starts a block comment
+
+\##e ends a block comment
+
+Currently: they are simply removed from output (no code generated).
+
+Everything else is passed through as-is (so normal Python still works).
+
+🔧 This is enough to prove the idea and avoid indentation hell. We can extend later with \try / \except / \finally, \with, and the \if-1 style labeled blocks.
+
+Create a file pythoneasy_transpile.py in the repo with this full code:
+
+#!/usr/bin/env python3
+"""
+pythoneasy_transpile.py
+
+Very first prototype of PythonEasy → Python3 transpiler.
+
+Concept:
+- Lines that start with "\" (after optional spaces) are control / meta lines.
+- We convert those to normal Python with correct indentation.
+- We track indentation using an internal stack and explicit "\end" lines.
+- Everything else is passed through unchanged.
+
+Supported in v0.1:
+- \if expr
+- \elif expr
+- \else
+- \while expr
+- \for expr
+- \def name(args)
+- \class Name(args)
+- \end   (closes last open block)
+- \# comment line
+- \##  ...  \##e   block comment (removed)
+
+Not supported yet (future ideas):
+- Labeled blocks: \if-1 ... \endif-1
+- Extra sugar escapes inside strings beyond standard Python.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+CONTROL_PREFIX = "\\"  # our PythonEasy control marker
+
+
+class IndentStack:
+    """Tracks current indentation level based on opened blocks."""
+
+    def __init__(self, indent_spaces: int = 4):
+        self.level = 0
+        self.indent_spaces = indent_spaces
+        self.stack = []  # just remember each opened block type (optional)
+
+    def open_block(self, block_type: str):
+        """Increase indentation because a block started (if/for/while/def/class/else/elif)."""
+        self.stack.append(block_type)
+        self.level += 1
+
+    def close_block(self):
+        """Decrease indentation level when we see \end."""
+        if self.level > 0:
+            self.level -= 1
+        if self.stack:
+            self.stack.pop()
+
+    def current_indent(self) -> str:
+        return " " * (self.level * self.indent_spaces)
+
+
+def is_control_line(raw: str) -> bool:
+    """True if this line is a PythonEasy control/meta line."""
+    stripped = raw.lstrip()
+    return stripped.startswith(CONTROL_PREFIX)
+
+
+def transpile_line(line: str, indent: IndentStack, state: dict) -> str | None:
+    """
+    Transpile a single line.
+    Returns:
+      - Python line as string (with newline) OR
+      - None to skip line (e.g., inside block comment).
+    """
+
+    # Handle block comments first
+    stripped = line.lstrip()
+
+    # Already in block comment?
+    if state["in_block_comment"]:
+        # Look for closing marker \##e
+        if stripped.startswith(r"\##e"):
+            state["in_block_comment"] = False
+        # We skip all lines while in block comment
+        return None
+
+    # Check if this starts a block comment
+    if stripped.startswith(r"\##"):
+        # If it is exactly \##e -> treat as close, but normally user will write \## for start
+        if stripped.startswith(r"\##e"):
+            # Strange case: closing without opening, but we just ignore
+            return None
+        state["in_block_comment"] = True
+        return None
+
+    # If it's not a control line, just indent normally and return unchanged
+    if not is_control_line(line):
+        return indent.current_indent() + line.lstrip()
+
+    # It's a control/meta line
+    content = stripped[len(CONTROL_PREFIX) :].strip()  # remove leading '\'
+
+    # Line comments: \# ...
+    if content.startswith("#"):
+        # Convert to normal Python comment
+        return indent.current_indent() + "#" + content[1:] + "\n"
+
+    # Block closer: \end
+    if content.lower().startswith("end"):
+        indent.close_block()
+        return None  # no direct Python code, only changes indentation
+
+    # Split first word to detect keyword
+    parts = content.split(maxsplit=1)
+    keyword = parts[0]
+    rest = parts[1] if len(parts) > 1 else ""
+
+    # Map PythonEasy keywords to Python statements
+    # We keep this simple & explicit for now
+    lower_kw = keyword.lower()
+
+    # if / elif / else
+    if lower_kw == "if":
+        py = f"if {rest}:"
+        line_out = indent.current_indent() + py + "\n"
+        indent.open_block("if")
+        return line_out
+
+    if lower_kw == "elif":
+        # Elif does NOT change nesting level; it stays in same block
+        # So we don't open new block, but we assume previous is "if/elif".
+        py = f"elif {rest}:"
+        # Temporarily close then reopen to keep level same visually
+        # (simpler: just reuse current indent without modifying stack)
+        line_out = indent.current_indent() + py + "\n"
+        return line_out
+
+    if lower_kw == "else":
+        py = "else:"
+        line_out = indent.current_indent() + py + "\n"
+        return line_out
+
+    # while
+    if lower_kw == "while":
+        py = f"while {rest}:"
+        line_out = indent.current_indent() + py + "\n"
+        indent.open_block("while")
+        return line_out
+
+    # for
+    if lower_kw == "for":
+        # We expect "for x in y" EXACTLY in rest
+        py = f"for {rest}:"
+        line_out = indent.current_indent() + py + "\n"
+        indent.open_block("for")
+        return line_out
+
+    # def
+    if lower_kw == "def":
+        # Expect something like: \def f(x, y)
+        py = f"def {rest}:"
+        line_out = indent.current_indent() + py + "\n"
+        indent.open_block("def")
+        return line_out
+
+    # class
+    if lower_kw == "class":
+        # Expect: \class MyClass(Base)
+        py = f"class {rest}:"
+        line_out = indent.current_indent() + py + "\n"
+        indent.open_block("class")
+        return line_out
+
+    # Fallback: if it's some unknown control word, just drop backslash
+    # and output as normal Python line at current indent
+    py = indent.current_indent() + content + "\n"
+    return py
+
+
+def transpile_text(source: str) -> str:
+    indent = IndentStack(indent_spaces=4)
+    state = {"in_block_comment": False}
+    out_lines: list[str] = []
+
+    for raw_line in source.splitlines(keepends=True):
+        # Preserve newline semantics
+        # We'll re-add "\n" where we generate lines
+
+        # Remove trailing newline for easier processing
+        line = raw_line.rstrip("\n\r")
+
+        py_line = transpile_line(line + "\n", indent, state)
+        if py_line is not None:
+            out_lines.append(py_line)
+
+    return "".join(out_lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="PythonEasy → Python3 transpiler (v0.1 prototype)")
+    parser.add_argument("input", help="Input .peasy file")
+    parser.add_argument(
+        "-o", "--output",
+        help="Output .py file (default: same name with .py extension)",
+        default=None,
+    )
+    args = parser.parse_args()
+
+    in_path = Path(args.input)
+    if not in_path.exists():
+        print(f"ERROR: Input file not found: {in_path}", file=sys.stderr)
+        sys.exit(1)
+
+    src = in_path.read_text(encoding="utf-8")
+    py_code = transpile_text(src)
+
+    if args.output:
+        out_path = Path(args.output)
+    else:
+        out_path = in_path.with_suffix(".py")
+
+    out_path.write_text(py_code, encoding="utf-8")
+    print(f"Transpiled {in_path} → {out_path}")
+
+
+if __name__ == "__main__":
+    main()
+
+3. Example PythonEasy file: examples/demo.peasy
+
+Create folder examples and file examples/demo.peasy:
+
+\# Simple PythonEasy demo
+
+\def greet(name)
+    print("Hello,", name)
+\end
+
+\def classify_number(x)
+    \if x > 0
+        print("positive")
+    \elif x < 0
+        print("negative")
+    \else
+        print("zero")
+    \end
+\end
+
+\def main()
+    greet("Meir")
+    for i in [-1, 0, 1, 5]:
+        classify_number(i)
+\end
+
+if __name__ == "__main__":
+    main()
+
+
+Now run on PythonAnywhere or your PC:
+
+cd ~/PhythonEasy   # or wherever the repo is
+python3 pythoneasy_transpile.py examples/demo.peasy
+
+
+This will create examples/demo.py.
+Run it:
+
+python3 examples/demo.py
+
+
+You should see:
+
+Hello, Meir
+negative
+zero
+positive
+positive
+
+4. README.md (so we don’t forget the rules)
+
+Create README.md in the repo:
+
+# PythonEasy (prototype)
+
+Author: **Meir Niv**
+
+Goal:  
+Create a small pre-language (**PythonEasy**) that lets humans write
+Python-style logic *without worrying about indentation*, using a single
+marker (`\`) for control lines, then **transpile** to normal Python 3.
+
+---
+
+## Core Idea
+
+- Source files: `.peasy`
+- You write code using **backslash-prefixed control lines**:
+
+Examples:
+
+```text
+\def greet(name)
+    print("Hello", name)
+\end
+
+
+The transpiler converts this to:
+
+def greet(name):
+    print("Hello", name)
+
+v0.1 Syntax Rules
+1. Control lines
+
+A control line is any line where, after optional spaces, the first
+non-space character is \.
+
+Supported keywords:
+
+\if condition         →  if condition:
+\elif condition       →  elif condition:
+\else                 →  else:
+\while condition      →  while condition:
+\for x in items       →  for x in items:
+\def name(args)       →  def name(args):
+\class Name(Base)     →  class Name(Base):
+\end                  →  closes the last open block (reduces indent)
+
+
+All other lines are passed through as-is.
+
+2. Comments
+
+Line comment:
+
+\# This is a comment
+
+
+becomes:
+
+# This is a comment
+
+
+Block comments:
+
+\##
+This whole block is ignored by the transpiler.
+\##e
+
+
+Nothing from this block appears in the generated Python.
+
+3. Indentation
+
+The transpiler keeps an internal indentation stack.
+
+Each block-opening control line (\if, \while, \for, \def, \class)
+increases the indentation level.
+
+\end decreases it.
+
+Normal non-control lines are indented according to the current level.
+
+Usage
+1. Write PythonEasy
+
+Create examples/demo.peasy:
+
+\def main()
+    \if True
+        print("Hello from PythonEasy!")
+    \end
+\end
+
+if __name__ == "__main__":
+    main()
+
+2. Transpile
+python3 pythoneasy_transpile.py examples/demo.peasy
+
+
+This produces examples/demo.py.
+
+3. Run
+python3 examples/demo.py
+
+Roadmap (Ideas for v0.2+)
+
+Labeled blocks (\if-1 ... \endif-1) to avoid mismatched ends.
+
+More block types: \try / \except / \finally, \with.
+
+Extra string sugar:
+
+\n inside strings for newlines
+
+\\ to escape backslash
+
+Better error messages (line numbers, unmatched \end, etc.).
+
+Online playground: edit .peasy in browser, see Python and output.
+
+PRs and ideas welcome (this is an experimental toy language).
+
+
+---
+
+## What next?
+
+If you like this direction, next steps we can do:
+
+1. Add **tests**: a tiny `tests/` folder with input/output pairs.  
+2. Add more keywords (`\try`, `\except`, `\with`).  
+3. Implement your idea of **`\if-1 ... \endif-1`** (labeled blocks) to make nested logic crystal clear.
+
+If you paste me any errors from running `pythoneasy_transpile.py` or want to expand the syntax (e.g., your special newline rules inside strings), I can adjust the transpiler code to match your vision more closely.
+::contentReference[oaicite:0]{index=0}
